@@ -27,13 +27,17 @@ Require a real video stream and a successful full decode for technical clearance
 ~~~sh
 # black, frozen and cut points
 ffmpeg -nostdin -nostats -hide_banner -i "INPUT" -an -vf "blackdetect=d=0.1,freezedetect=n=-50dB:d=0.25,scdet=t=10,metadata=print:key=lavfi.scd.time:file=cuts.txt" -f null -
-# frame-to-frame similarity for flicker, glitches and duplicate frames
-ffmpeg -nostdin -nostats -v error -i "INPUT" -i "INPUT" -filter_complex "[0:v]trim=start_frame=1,setpts=PTS-STARTPTS[a];[1:v]setpts=PTS-STARTPTS[b];[a][b]ssim=stats_file=ssim.log" -f null -
+# frame-to-frame similarity for flicker, glitches and duplicate frames (index-paired, VFR-safe)
+ffmpeg -nostdin -nostats -v error -i "INPUT" -i "INPUT" -filter_complex "[0:v]trim=start_frame=1,settb=1,setpts=N[a];[1:v]settb=1,setpts=N[b];[a][b]ssim=stats_file=ssim.log:shortest=1:repeatlast=0" -fps_mode passthrough -f null -
+# real frame timing for holds and stutter (needed for VFR)
+ffprobe -v error -select_streams v:0 -show_entries frame=best_effort_timestamp_time,duration_time -of csv=p=0 "INPUT" > frames.csv
 # audio, per required track
 ffmpeg -nostdin -nostats -hide_banner -i "INPUT" -map 0:a:0 -vn -af "silencedetect=n=-45dB:d=0.5,ebur128=peak=true:framelog=quiet" -f null -
 ~~~
 
-Parse `ssim.log` with a script and report only outliers: frames whose `All` drops sharply against the local rolling median outside detected cuts (glitch/flicker), and frames at ~1.0 inside motion (duplicates/stutter). Compare cuts in `cuts.txt` with the planned timeline; unplanned cuts are leads. Treat all thresholds as leads, verify fades, title holds and pauses in context. Compare integrated loudness and true peak only to applicable delivery targets. If tools are missing, mark those properties untested.
+Two-input filters pair frames by timestamp (framesync), not by frame number. On variable frame rate media a time-shifted copy mispairs frames and creates false duplicates and false glitches, so the scan rewrites timestamps to frame indexes (`setpts=N`) to compare each frame with its true predecessor. Line n in `ssim.log` compares decoded frame n with frame n-1; map it to time through line n of `frames.csv`.
+
+Parse both files with a script and report only outliers: frames whose `All` drops sharply against the local rolling median outside detected cuts (glitch/flicker), frames at ~1.0 inside motion (duplicates/stutter), and frame intervals far above the median interval (holds or dropped frames that VFR encoders store as one long frame instead of duplicates). Compare cuts in `cuts.txt` with the planned timeline; unplanned cuts are leads. Treat all thresholds as leads, verify fades, title holds and pauses in context. Compare integrated loudness and true peak only to applicable delivery targets. If tools are missing, mark those properties untested.
 
 ## 3. Native video viewing
 
